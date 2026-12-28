@@ -1,8 +1,6 @@
 # Ligar a agenda ao Excel no OneDrive pessoal
 
-A agenda usa um ficheiro Excel por ano, por exemplo `Agenda-Consultas-2026.xlsx`, na pasta da aplicação no OneDrive. A aplicação carrega primeiro o ano atual. Os restantes anos são carregados quando escolhes uma data desse ano, abres o Arquivo ou consultas o separador PDC. A lista de PDC arquivados também é sincronizada na pasta da aplicação, no ficheiro `Agenda-Consultas-PDC.json`. Na primeira sincronização, converte a agenda antiga ou os ficheiros mensais em livros anuais e mantém os ficheiros originais sem alterações como cópias de segurança.
-
-Como o OneDrive é pessoal, a aplicação transfere e substitui o conteúdo do `.xlsx` completo através do Microsoft Graph. A API de Excel célula a célula não está disponível para OneDrive pessoal. O livro criado pela aplicação contém as folhas `Consultas` e `Arquivo`. Evita editar o mesmo livro manualmente no Excel enquanto a aplicação está a sincronizar.
+A agenda guarda as alterações em JSON anual, na pasta própria da aplicação no OneDrive pessoal. Os ficheiros Excel anteriores continuam legíveis para a transição e não são substituídos.
 
 ## 1. Publicar a aplicação em HTTPS
 
@@ -31,13 +29,10 @@ A permissão `Files.ReadWrite.AppFolder` limita o acesso do programa à pasta pr
 
 ## 3. Ligar o OneDrive na agenda
 
-1. Abre a versão publicada da agenda.
-2. Carrega em **☁ OneDrive** e cola o **Application (client) ID**.
-3. Carrega em **Iniciar sessão** e aceita o pedido de acesso à pasta da aplicação.
-4. Na primeira sincronização, confirma a migração para ficheiros anuais. Os ficheiros mensais, anuais antigos ou o Excel antigo são mantidos intactos como cópias de segurança.
-5. Abre a agenda publicada no outro dispositivo, inicia sessão com a mesma conta Microsoft e carrega em **Sincronizar agora**.
-
-Os ficheiros anuais podem ser abertos no OneDrive dentro de `Os meus ficheiros → Apps → <nome da aplicação>`. A agenda sincroniza alterações próprias automaticamente e verifica os ficheiros anuais online periodicamente. As alterações feitas durante uma sincronização ficam pendentes para envio assim que terminar o envio em curso.
+1. Abre o endereço publicado da agenda.
+2. No menu **OneDrive**, escolhe **Iniciar sessão** e entra com a conta Microsoft que tem os dados.
+3. A agenda verifica e guarda alterações automaticamente. Confirma as contagens antes de deixar de usar a versão anterior.
+4. Para trocar ou terminar a sessão, usa o mesmo menu. O ID de aplicação já está configurado no código.
 
 ## Notas importantes
 

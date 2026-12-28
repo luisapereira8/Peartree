@@ -23,26 +23,36 @@
   try { yearEtags = JSON.parse(localStorage.getItem(YEAR_ETAGS_KEY) || '{}'); } catch { yearEtags = {}; }
   try { yearVersions = JSON.parse(localStorage.getItem(YEAR_VERSIONS_KEY) || '{}'); } catch { yearVersions = {}; }
 
-  const css = document.createElement('style');
-  css.textContent = `#onedrive-open{border:1px solid var(--line);border-radius:99px;background:var(--paper);color:var(--ink);padding:8px 11px;font-size:12px;white-space:nowrap;display:inline-flex;align-items:center;gap:7px}.od-indicator{width:8px;height:8px;border-radius:50%;background:#d4953e;display:inline-block}.od-indicator[data-connected=true]{background:#35a374;box-shadow:0 0 0 3px #35a37426}#onedrive-dialog{width:min(560px,calc(100% - 28px));border:0;border-radius:16px;padding:0;box-shadow:0 25px 90px #15244040;color:var(--ink)}#onedrive-dialog::backdrop{background:#17233880;backdrop-filter:blur(2px)}#onedrive-dialog .od-head{padding:18px 22px 14px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center}#onedrive-dialog h3{margin:0;font-size:18px}#onedrive-dialog .od-body{padding:18px 22px 22px;display:grid;gap:12px}#onedrive-dialog label{display:grid;gap:5px;color:#a6b5ca;font-size:11px;font-weight:650}#onedrive-dialog input{height:40px;border:1px solid var(--line);border-radius:8px;padding:0 10px;color:#354158;background:#fff}#onedrive-dialog .od-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}#onedrive-dialog .od-status{min-height:20px;margin:0;color:#a6b5ca;font-size:12px}#onedrive-dialog .od-help{font-size:12px;line-height:1.5;color:#a6b5ca;margin:0}#onedrive-dialog button{cursor:pointer}#onedrive-dialog .od-primary{border:0;border-radius:8px;padding:8px 12px;background:var(--blue);color:#fff;font-weight:650}#onedrive-dialog .od-secondary{border:1px solid var(--line);border-radius:8px;padding:8px 12px;background:#111f33;color:#d5deeb}`;
+  const config=()=>{try{return JSON.parse(localStorage.getItem(CONFIG_KEY)||'{}')}catch{return {}}};
+  const ACCOUNT_KEY='peartree-onedrive-owner-v1';
+  const css=document.createElement('style');
+  css.textContent='.od-account{position:relative;display:inline-block}#onedrive-open{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;border:1px solid var(--line);border-radius:99px;background:var(--paper);color:var(--ink);padding:7px 10px;font-size:12px}.od-indicator{width:8px;height:8px;border-radius:50%;background:#d4953e;display:inline-block}.od-indicator[data-connected=true]{background:#35a374}.od-account-menu{position:absolute;z-index:30;right:0;top:calc(100% + 6px);min-width:170px;border:1px solid var(--line);border-radius:10px;background:var(--paper);color:var(--ink);padding:5px;box-shadow:0 10px 24px #17233839}.od-account-menu:not([hidden]){display:grid}.od-account-menu button{display:block;text-align:left;background:transparent;color:inherit;padding:8px;border:0;border-radius:5px;cursor:pointer}.od-account-menu button:hover,.od-account-menu button:focus-visible{background:var(--line)}.od-account-menu button[hidden]{display:none!important}.od-account-status{font-size:11px;padding:5px 8px;max-width:230px;overflow-wrap:anywhere}#peartree-language{border:1px solid var(--line);border-radius:99px;color:var(--ink);background:var(--paper);padding:7px;font:inherit;font-size:12px}@media(max-width:480px){.header-right{gap:5px!important}#onedrive-open,#peartree-language{padding:5px 6px}}';
   document.head.append(css);
-  const button = document.createElement('button');
-  button.type = 'button'; button.id = 'onedrive-open'; button.innerHTML = '<span class="od-indicator"></span>OneDrive'; function setConnectionIndicator(connected){const dot=button.querySelector('.od-indicator');dot.dataset.connected=connected?'true':'false';button.title=connected?'Sessão iniciada'+(account?.username?' · '+account.username:''):'Sessão Microsoft não iniciada';button.setAttribute('aria-label',button.title)} setConnectionIndicator(false);
-  document.querySelector('.header-right')?.prepend(button);
-  const legacySyncPill = document.querySelector('.header-right .sync-pill');
-  if(legacySyncPill) legacySyncPill.style.setProperty('display','none','important');
-  const dialog = document.createElement('dialog');
-  dialog.id = 'onedrive-dialog';
-  dialog.innerHTML = '<div class="od-head"><div><h3>Agenda no OneDrive</h3><div style="font-size:11px;color:#758198">Ficheiros por ano: Agenda-Consultas-AAAA.json</div></div><button class="close" type="button" id="od-close" aria-label="Fechar">×</button></div><div class="od-body"><p class="od-help">Inicia sessão na tua conta Microsoft pessoal. A aplicação usa um livro Excel por ano, com as folhas Consultas e Arquivo. Os restantes anos são carregados quando consultados.</p><label>ID da aplicação Microsoft (Client ID)<input id="od-client-id" autocomplete="off" placeholder="ID da aplicação registada no Microsoft Entra"></label><div class="od-actions"><button class="od-secondary" id="od-export" type="button">Exportar cópia JSON</button><button class="od-secondary" id="od-import-open" type="button">Importar cópia JSON</button><input id="od-import-file" type="file" accept="application/json,.json" hidden><button class="od-secondary" id="od-signout" type="button" hidden>Terminar sessão</button><button class="od-secondary" id="od-login" type="button">Iniciar sessão</button></div><p id="od-status" class="od-status" role="status">Ainda não ligado.</p></div>';
-  document.body.append(dialog);
-  const $ = selector => dialog.querySelector(selector);
-  const status = text => { $('#od-status').textContent = text; button.title = text; button.setAttribute('aria-label', 'OneDrive: ' + text); const dot = button.querySelector('.od-indicator'); if(dot) dot.dataset.connected = /^Sincronizado com OneDrive|^Guardado no OneDrive/i.test(text) ? 'true' : 'false'; };
-  let reconnectNotified=false;
-  function reconnectPrompt(){setConnectionIndicator(false);status('Sessão OneDrive desligada. Cópia local possivelmente desatualizada.');if(!reconnectNotified&&!document.hidden){reconnectNotified=true;if(!dialog.open)dialog.showModal()}}
+  const controls=document.createElement('div');controls.className='od-account';
+  controls.innerHTML='<button id="onedrive-open" type="button" aria-expanded="false" aria-controls="od-account-menu"><span class="od-indicator" aria-hidden="true"></span>OneDrive</button><div id="od-account-menu" class="od-account-menu" hidden><button id="od-login" type="button">Iniciar sessão</button><button id="od-switch" type="button" hidden>Mudar de conta</button><button id="od-signout" type="button" hidden>Terminar sessão</button><p id="od-status" class="od-account-status" role="status">A verificar o OneDrive…</p></div>';
+  document.querySelector('.header-right')?.prepend(controls);
+  const legacySyncPill=document.querySelector('.header-right .sync-pill');
+  if(legacySyncPill)legacySyncPill.style.setProperty('display','none','important');
+  const $=selector=>controls.querySelector(selector),button=$('#onedrive-open'),menu=$('#od-account-menu');
+  let needsLogin=false,autoOpened=false;
+  function showMenu(show){menu.hidden=!show;button.setAttribute('aria-expanded',String(show));}
+  function updateMenu(){$('#od-login').hidden=!!account&&!needsLogin;$('#od-switch').hidden=!account||needsLogin;$('#od-signout').hidden=!account;}
+  function setConnectionIndicator(connected){needsLogin=!connected;updateMenu();}
+  let lastStatus='';
+  const translate=text=>window.PeartreeLanguage?.translate(text)||text;
+  function paintStatus(){const text=translate(lastStatus);$('#od-status').textContent=lastStatus;button.title=text;button.setAttribute('aria-label','OneDrive: '+text);button.querySelector('.od-indicator').dataset.connected=(/^Sincronizado com OneDrive|^Guardado no OneDrive/i.test(lastStatus))?'true':'false';}
+  function status(text){lastStatus=text;paintStatus();}
+  window.addEventListener('peartree-language-changed',paintStatus);
+  function reconnectPrompt(){setConnectionIndicator(false);status('Sessão OneDrive desligada. Cópia local possivelmente desatualizada.');if(!autoOpened&&!document.hidden){autoOpened=true;showMenu(true);}}
   function loginRequired(){const e=new Error('Inicia sessão no OneDrive.');e.name='OneDriveLoginRequired';return e;}
-  function reportError(error){if(error.name==='OneDriveLoginRequired'||error.status===401){reconnectPrompt();return}status('OneDrive não atualizado. Cópia local: '+error.message)}
-  const config = () => { try { return JSON.parse(localStorage.getItem(CONFIG_KEY) || '{}'); } catch { return {}; } };
-  $('#od-client-id').value = config().clientId || DEFAULT_CLIENT_ID;
+  function reportError(error){if(error.name==='OneDriveLoginRequired'||error.status===401){reconnectPrompt();return}if(error.errorCode==='user_cancelled'){status('Início de sessão cancelado.');return}status('OneDrive não atualizado. Cópia local: '+error.message);}
+  const getAccountId=a=>a?.homeAccountId||a?.localAccountId||a?.username||'';
+  function rememberAccount(a){const id=getAccountId(a);if(id)localStorage.setItem(ACCOUNT_KEY,id);msalApp?.setActiveAccount?.(a);}
+  function clearPreviousAccount(){
+    appFolderId='';loadedYears.clear();availableYears.clear();yearEtags={};yearVersions={};rememberYearState();
+    for(const key of ['consultas-pdc-registry-v1','consultas-pdc-state-v1','consultas-archived-pdcs-v1'])localStorage.removeItem(key);
+    window.AgendaWorkbookBridge.setData([],[]);window.AgendaWorkbookBridge.setPdcState?.({});
+  }
 
   function loadScript(src, globalName) {
     if (window[globalName]) return Promise.resolve();
@@ -53,14 +63,17 @@
     });
   }
   async function initialize() {
-    const clientId = $('#od-client-id').value.trim();
+    const clientId = config().clientId || DEFAULT_CLIENT_ID;
     if (!clientId) throw new Error('Indica o Client ID da aplicação Microsoft.');
     localStorage.setItem(CONFIG_KEY, JSON.stringify({ clientId }));
     if (msalApp && msalClientId === clientId) return account;
     await loadScript('https://alcdn.msauth.net/browser/2.35.0/js/msal-browser.min.js', 'msal');
     msalApp = new msal.PublicClientApplication({ auth: { clientId, authority: AUTHORITY, redirectUri: location.origin + location.pathname }, cache: { cacheLocation: 'localStorage' } });
     msalClientId = clientId;
-    account = msalApp.getAllAccounts()[0] || null; setConnectionIndicator(!!account);
+    const savedId=localStorage.getItem(ACCOUNT_KEY);
+    const candidates=msalApp.getAllAccounts();
+    account=(savedId?candidates.find(a=>getAccountId(a)===savedId):msalApp.getActiveAccount?.()||candidates[0])||null;
+    if(account)rememberAccount(account);setConnectionIndicator(!!account);
     return account;
   }
   async function accessToken(interactive = false) {
@@ -283,7 +296,7 @@
   async function performSyncNow(interactive=false) {
     try {
       await initialize();
-      if(!account){await accessToken(interactive);$('#od-signout').hidden=false;status('Sessão iniciada. A carregar a agenda do OneDrive…')}
+      if(!account){await accessToken(interactive);updateMenu();status('Sessão iniciada. A carregar a agenda do OneDrive…')}
       await syncPdcConfig(interactive);const currentYear=String(new Date().getFullYear());loadedYears.add(currentYear);
       if(dirty){const cache=window.AgendaWorkbookBridge.getData();for(const row of [...cache.items,...cache.archived]){const year=String(row.date||'').slice(0,4);if(/^\d{4}$/.test(year))loadedYears.add(year)}for(const year of Object.keys(yearVersions))loadedYears.add(year);const currentFiles=await listAppFiles(interactive);availableYears=new Set(currentFiles.map(f=>yearFromFilename(f.name)).filter(Boolean));await uploadWorkbook(interactive);return}
       const loadVersion=changeVersion,localAtStart=JSON.parse(JSON.stringify(window.AgendaWorkbookBridge.getData()));
@@ -303,7 +316,7 @@
       rememberYearState();
       if(changedDuringLoad&&dirty){pendingUpload=false;await uploadWorkbook(interactive)}else if(pdcNeedsWrite&&dirty){pendingUpload=false;await uploadWorkbook(interactive)}
       if(!marker){annualMigrationMode=true;loadedYears=new Set([...loadedYears,...remoteItems.map(x=>String(x.date||'').slice(0,4)),...remoteArchive.map(x=>String(x.date||'').slice(0,4))]);status('A converter para ficheiros anuais. Os ficheiros mensais e antigos ficam preservados…');dirty=true;changeVersion++;await uploadWorkbook(interactive);await writeMigrationMarker(interactive);annualMigrationMode=false;status('Conversão anual concluída. Os ficheiros mensais e antigos foram mantidos como cópia.')}
-      else status('Sincronizado com OneDrive · '+(account.username||account.name)+' · ano '+currentYear+' (outros anos ao consultar)');$('#od-signout').hidden=false;
+      else status('Sincronizado com OneDrive · '+(account.username||account.name)+' · ano '+currentYear+' (outros anos ao consultar)');updateMenu();
     }catch(error){annualMigrationMode=false;reportError(error)}
   }
   async function ensureYearLoaded(year,interactive=false){year=String(year||'').slice(0,4);if(!/^\d{4}$/.test(year)||loadedYears.has(year))return true;if(!account)return false;const loadVersion=changeVersion,localAtStart=JSON.parse(JSON.stringify(window.AgendaWorkbookBridge.getData())),files=await listAppFiles(interactive);availableYears=new Set(files.map(f=>yearFromFilename(f.name)).filter(Boolean));const file=annualFiles(files).get(year);if(file){const remote=await readYearFile(file,interactive),latest=window.AgendaWorkbookBridge.getData(),beforeItems=localAtStart.items.filter(x=>String(x.date||'').slice(0,4)===year),latestItems=latest.items.filter(x=>String(x.date||'').slice(0,4)===year),beforeArchive=localAtStart.archived.filter(x=>String(x.date||'').slice(0,4)===year),latestArchive=latest.archived.filter(x=>String(x.date||'').slice(0,4)===year),localChanged=annualSignature(beforeItems,beforeArchive)!==annualSignature(latestItems,latestArchive),itemMerge=mergeLocalChangesDuringLoad(beforeItems,latestItems,remote.items,'consultas'),archiveMerge=mergeLocalChangesDuringLoad(beforeArchive,latestArchive,remote.archived,'arquivo');yearEtags[year]=remote.eTag||file.eTag||'';yearVersions[year]=annualSignature(remote.items,remote.archived);loadedYears.add(year);const pdcChanged=window.AgendaWorkbookBridge.setYearData(year,itemMerge.records,archiveMerge.records);if(localChanged||pdcChanged||changeVersion!==loadVersion)scheduleUpload()}else{loadedYears.add(year);const local=window.AgendaWorkbookBridge.getData();if(local.items.some(x=>String(x.date||'').slice(0,4)===year)||local.archived.some(x=>String(x.date||'').slice(0,4)===year))scheduleUpload()}rememberYearState();return true}
@@ -320,39 +333,29 @@
   function scheduleUpload() {
     changeVersion++;dirty=true;localStorage.setItem('consultas-onedrive-dirty-v2','1');if(!account){reconnectPrompt();return}if(syncing||syncNowActive)pendingUpload=true;status('Alteração pendente…');clearTimeout(timer);timer=setTimeout(()=>{if(syncNowActive){pendingUpload=true;return}uploadWorkbook().catch(error=>{console.error(error);status('Não sincronizado: '+error.message)})},500);
   }
-  button.addEventListener('click', () => dialog.showModal());
-  $('#od-close').onclick = () => dialog.close();
-  $('#od-login').onclick=async()=>{try{await initialize();await accessToken(true);reconnectNotified=false;setConnectionIndicator(true);$('#od-signout').hidden=false;dialog.close();await syncNow(false)}catch(error){reportError(error)}};
-
-  $('#od-export').onclick = () => {
-    const data = window.AgendaWorkbookBridge.getData(), payload = { format: 'consultas-agenda-backup', version: 1, exportedAt: new Date().toISOString(), ...data, pdcState: window.AgendaWorkbookBridge.getPdcState?.()||{} };
-    const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }));
-    link.download = 'consultas-backup-' + new Date().toISOString().slice(0, 10) + '.json'; link.click(); URL.revokeObjectURL(link.href);
-    status('Cópia de segurança JSON descarregada.');
-  };
-  $('#od-import-open').onclick = () => $('#od-import-file').click();
-  $('#od-import-file').onchange = async event => {
-    const file = event.target.files?.[0]; if (!file) return;
-    try {
-      const backup = JSON.parse(await file.text());
-      const valid=rows=>Array.isArray(rows)&&rows.every(r=>typeof r?.id==='string'&&r.id&&typeof r.date==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(r.date));
-      if(backup.format!=='consultas-agenda-backup'||backup.version!==1||!valid(backup.items)||!valid(backup.archived))throw new Error('Cópia JSON inválida.');
-      const ids=[...backup.items,...backup.archived].map(r=>r.id);
-      if(new Set(ids).size!==ids.length)throw new Error('A cópia contém IDs repetidos.');
-      if(!account){reconnectPrompt();return}
-      if(syncNowPromise)await syncNowPromise;if(syncPromise)await syncPromise;
-      if([...annualFiles(await listAppFiles(false)).values()].some(isJson))throw new Error('Já existem ficheiros JSON ativos no OneDrive. A importação não os substitui.');
-      if(!confirm('Usar esta cópia como ponto de partida? '+backup.items.length+' consultas e '+backup.archived.length+' arquivadas. Os ficheiros Excel originais ficam intactos.'))return;
-      window.AgendaWorkbookBridge.setData(backup.items,backup.archived);
-      if(backup.pdcState&&typeof backup.pdcState==='object'&&!Array.isArray(backup.pdcState))window.AgendaWorkbookBridge.setPdcState?.(mergePdcStates(window.AgendaWorkbookBridge.getPdcState?.(),backup.pdcState));
-      loadedYears=new Set([...backup.items,...backup.archived].map(r=>r.date.slice(0,4)));
-      for(const year of loadedYears){delete yearEtags[year];delete yearVersions[year];}
-      changeVersion++;dirty=true;localStorage.setItem('consultas-onedrive-dirty-v2','1');
+  button.addEventListener('click',()=>showMenu(menu.hidden));
+  document.addEventListener('click',event=>{if(!controls.contains(event.target))showMenu(false);});
+  controls.addEventListener('keydown',event=>{if(event.key==='Escape'){showMenu(false);button.focus();}});
+  async function beginSession(){
+    if(!msalApp){try{await initialize();status('O OneDrive está pronto. Clica novamente em Iniciar sessão.');}catch(e){reportError(e)}return;}
+    if(dirty||syncing||syncNowActive||pdcSyncPromise){status('Aguarda que as alterações pendentes sejam guardadas antes de mudar de conta.');return;}
+    const previous=account;
+    try{
+      const result=await msalApp.loginPopup({scopes:SCOPES,prompt:'select_account'});
+      const selected=result.account;if(!selected)throw loginRequired();
+      const savedId=localStorage.getItem(ACCOUNT_KEY)||getAccountId(previous);
+      if(savedId&&savedId!==getAccountId(selected))clearPreviousAccount();
+      account=selected;rememberAccount(account);autoOpened=false;setConnectionIndicator(true);showMenu(false);
       await syncNow(false);
-    } catch (error) { status('Não foi possível importar: ' + error.message); }
-    finally { event.target.value = ''; }
+    }catch(error){reportError(error);}
+  }
+  $('#od-login').onclick=beginSession;
+  $('#od-switch').onclick=beginSession;
+  $('#od-signout').onclick=async()=>{
+    if(dirty||syncing||syncNowActive||pdcSyncPromise){status('Aguarda que as alterações pendentes sejam guardadas antes de terminar sessão.');return;}
+    try {if(msalApp&&account)await msalApp.logoutPopup({account,postLogoutRedirectUri:location.origin+location.pathname});account=null;clearPreviousAccount();autoOpened=true;setConnectionIndicator(false);status('Sessão terminada.');showMenu(false);}
+    catch(error){reportError(error);}
   };
-  $('#od-signout').onclick = async () => { if (msalApp) await msalApp.logoutPopup({ account }); account = null; appFolderId=''; reconnectNotified=false; setConnectionIndicator(false); status('Sessão terminada. A cópia local permanece neste dispositivo.'); $('#od-signout').hidden = true; };
   window.addEventListener('agenda-data-changed', scheduleUpload);
   window.addEventListener('pdc-config-changed', schedulePdcConfigSync);
   const refresh=()=>{if(!document.hidden){if(account)syncNow(false);else reconnectPrompt()}};
