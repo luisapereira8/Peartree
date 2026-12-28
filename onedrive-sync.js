@@ -31,10 +31,14 @@
   document.querySelector('.header-right')?.prepend(button);
   const dialog = document.createElement('dialog');
   dialog.id = 'onedrive-dialog';
-  dialog.innerHTML = '<div class="od-head"><div><h3>Excel no OneDrive</h3><div style="font-size:11px;color:#758198">Ficheiros por ano: Agenda-Consultas-AAAA.xlsx</div></div><button class="close" type="button" id="od-close" aria-label="Fechar">×</button></div><div class="od-body"><p class="od-help">Inicia sessão na tua conta Microsoft pessoal. A aplicação usa um livro Excel por ano, com as folhas Consultas e Arquivo. Os restantes anos são carregados quando consultados.</p><label>ID da aplicação Microsoft (Client ID)<input id="od-client-id" autocomplete="off" placeholder="ID da aplicação registada no Microsoft Entra"></label><div class="od-actions"><button class="od-secondary" id="od-export" type="button">Exportar cópia JSON</button><button class="od-secondary" id="od-import-open" type="button">Importar cópia JSON</button><input id="od-import-file" type="file" accept="application/json,.json" hidden><button class="od-secondary" id="od-signout" type="button" hidden>Terminar sessão</button><button class="od-secondary" id="od-login" type="button">Iniciar sessão</button><button class="od-primary" id="od-sync" type="button">Sincronizar agora</button></div><p id="od-status" class="od-status" role="status">Ainda não ligado.</p></div>';
+  dialog.innerHTML = '<div class="od-head"><div><h3>Agenda no OneDrive</h3><div style="font-size:11px;color:#758198">Ficheiros por ano: Agenda-Consultas-AAAA.json</div></div><button class="close" type="button" id="od-close" aria-label="Fechar">×</button></div><div class="od-body"><p class="od-help">Inicia sessão na tua conta Microsoft pessoal. A aplicação usa um livro Excel por ano, com as folhas Consultas e Arquivo. Os restantes anos são carregados quando consultados.</p><label>ID da aplicação Microsoft (Client ID)<input id="od-client-id" autocomplete="off" placeholder="ID da aplicação registada no Microsoft Entra"></label><div class="od-actions"><button class="od-secondary" id="od-export" type="button">Exportar cópia JSON</button><button class="od-secondary" id="od-import-open" type="button">Importar cópia JSON</button><input id="od-import-file" type="file" accept="application/json,.json" hidden><button class="od-secondary" id="od-signout" type="button" hidden>Terminar sessão</button><button class="od-secondary" id="od-login" type="button">Iniciar sessão</button></div><p id="od-status" class="od-status" role="status">Ainda não ligado.</p></div>';
   document.body.append(dialog);
   const $ = selector => dialog.querySelector(selector);
   const status = text => { $('#od-status').textContent = text; button.title = text; const label=document.querySelector('.sync-message'),pill=document.querySelector('.sync-pill');if(label)label.textContent=text;if(pill){pill.title=text;pill.dataset.tooltip=text;pill.setAttribute('aria-label',text)}const dot=document.querySelector('.sync-pill .dot');if(dot)dot.style.background=/Sincronizado|Guardado no OneDrive/i.test(text)?'#35a374':'#e6a344' };
+  let reconnectNotified=false;
+  function reconnectPrompt(){setConnectionIndicator(false);status('Sessão OneDrive desligada. Cópia local possivelmente desatualizada.');if(!reconnectNotified&&!document.hidden){reconnectNotified=true;if(!dialog.open)dialog.showModal()}}
+  function loginRequired(){const e=new Error('Inicia sessão no OneDrive.');e.name='OneDriveLoginRequired';return e;}
+  function reportError(error){if(error.name==='OneDriveLoginRequired'||error.status===401){reconnectPrompt();return}status('OneDrive não atualizado. Cópia local: '+error.message)}
   const config = () => { try { return JSON.parse(localStorage.getItem(CONFIG_KEY) || '{}'); } catch { return {}; } };
   $('#od-client-id').value = config().clientId || DEFAULT_CLIENT_ID;
 
@@ -65,19 +69,19 @@
       if (login.accessToken) return login.accessToken;
       throw new Error('Sessão iniciada. Clica novamente em “Sincronizar agora” para autorizar o acesso ao Excel.');
     }
-    if (!account) throw new Error('Inicia sessão na Microsoft antes de sincronizar.');
+    if (!account) throw loginRequired();
     try { return (await msalApp.acquireTokenSilent({ account, scopes: SCOPES })).accessToken; }
     catch (error) {
       if (interactive) return (await msalApp.acquireTokenPopup({ account, scopes: SCOPES })).accessToken;
-      if (error.errorCode === 'interaction_required' || error.errorCode === 'consent_required' || error.errorCode === 'login_required') {
-        throw new Error('A Microsoft precisa de nova autorização. Clica em “Iniciar sessão” ou “Sincronizar agora” para continuar.');
+      if (error.errorCode === 'interaction_required' || error.errorCode === 'consent_required' || error.errorCode === 'login_required' || error.name === 'InteractionRequiredAuthError' || error.errorCode === 'no_account_error') {
+        throw loginRequired();
       }
       throw error;
     }
   }
   async function graph(path, options = {}, interactive = false) {
     const token = await accessToken(interactive);
-    const response = await fetch(GRAPH + path, { ...options, headers: { Authorization: 'Bearer ' + token, ...(options.body ? { 'Content-Type': 'application/octet-stream' } : {}), ...options.headers } });
+    const response = await fetch(GRAPH + path, { cache: 'no-store', ...options, headers: { Authorization: 'Bearer ' + token, ...(options.body ? { 'Content-Type': 'application/octet-stream' } : {}), ...options.headers } });
     if (!response.ok) { const body = await response.json().catch(() => ({})); const error = new Error(body.error?.message || `Microsoft Graph respondeu ${response.status}.`); error.status = response.status; throw error; }
     return response;
   }
@@ -169,8 +173,20 @@
   function schedulePdcConfigSync(){if(!account)return;clearTimeout(pdcSyncTimer);pdcSyncTimer=setTimeout(()=>syncPdcConfig().catch(error=>{console.error(error);status('Não sincronizado: '+error.message)}),450);}
   async function readWorkbook(item, interactive = false) { const metadataResponse=await graph('/me/drive/items/'+encodeURIComponent(item.id)+'?select=id,@microsoft.graph.downloadUrl',{},interactive),info=await metadataResponse.json(),url=info['@microsoft.graph.downloadUrl'];if(!url)throw new Error('O OneDrive não devolveu o endereço temporário de transferência do Excel.');const response=await fetch(url);if(!response.ok)throw new Error('Não foi possível descarregar o Excel do OneDrive.');const bytes=await response.arrayBuffer();try{const parsed=await xlsxTask('read',{bytes,name:item.name});return {items:parsed.items,archived:parsed.archived,eTag:item.eTag||''}}catch(error){await loadScript('https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js','XLSX');const workbook=XLSX.read(bytes,{type:'array',cellDates:true});if(!workbook.Sheets.Consultas)throw new Error('O livro '+item.name+' não tem a folha “Consultas”.');return {items:rowsToRecords(workbook.Sheets.Consultas),archived:rowsToRecords(workbook.Sheets.Arquivo,true),eTag:item.eTag||''}} }
   function monthFromFilename(name) { const match=/^Agenda-Consultas-(\d{4})-(0[1-9]|1[0-2])\.xlsx$/i.exec(String(name||''));return match?match[1]+'-'+match[2]:''; }
-  function yearFromFilename(name) { const match=/^Agenda-Consultas-(\d{4})\.xlsx$/i.exec(String(name||''));return match?match[1]:''; }
-  function annualFilename(year) { return YEAR_PREFIX+year+'.xlsx'; }
+  function yearFromFilename(name){return /^Agenda-Consultas-(\d{4})\.(?:xlsx|json)$/i.exec(String(name||''))?.[1]||'';}
+  function annualFilename(year){return YEAR_PREFIX+year+'.json';}
+  const isJson=item=>/\.json$/i.test(item?.name||'');
+  function annualFiles(files){const years=new Map();for(const f of files){const y=yearFromFilename(f.name);if(y&&(!years.has(y)||isJson(f)))years.set(y,f)}return years;}
+  async function readYearFile(item,interactive=false){
+    if(!isJson(item))return readWorkbook(item,interactive);
+    const metadata=await graph('/me/drive/items/'+encodeURIComponent(item.id)+'?select=id,eTag,@microsoft.graph.downloadUrl',{},interactive);
+    const info=await metadata.json(),url=info['@microsoft.graph.downloadUrl'],year=yearFromFilename(item.name);
+    if(!url)throw new Error('O OneDrive não devolveu a ligação de transferência.');
+    const response=await fetch(url,{cache:'no-store'});if(!response.ok)throw new Error('Não foi possível descarregar o JSON.');
+    const data=await response.json(),valid=rows=>Array.isArray(rows)&&rows.every(r=>typeof r?.id==='string'&&r.id&&typeof r.date==='string'&&r.date.startsWith(year+'-'))&&rows.length===new Set(rows.map(r=>r.id)).size;
+    if(data?.format!=='peartree-appointments'||data.version!==1||data.year!==year||!valid(data.items)||!valid(data.archived))throw new Error('JSON do OneDrive inválido. Nenhum dado foi substituído.');
+    return {items:data.items,archived:data.archived,eTag:info.eTag||item.eTag||''};
+  }
   function partitionByYear(records,years) { const grouped=new Map([...years].map(y=>[y,[]]));for(const x of records){const year=String(x.date||'').slice(0,4);if(/^\d{4}$/.test(year)){if(!grouped.has(year))grouped.set(year,[]);grouped.get(year).push(x)}}return grouped; }
   function annualSignature(items,archived) { const stable=records=>[...records].sort((a,b)=>String(a.id||'').localeCompare(String(b.id||'')));return JSON.stringify([stable(items),stable(archived)]); }
   function rememberYearState(){localStorage.setItem(YEAR_ETAGS_KEY,JSON.stringify(yearEtags));localStorage.setItem(YEAR_VERSIONS_KEY,JSON.stringify(yearVersions))}
@@ -208,31 +224,38 @@
     return confirm(`A mesma consulta foi alterada neste dispositivo e no OneDrive (${year}).\n\n${labels}\n\nOK: manter a versão deste dispositivo.\nCancelar: manter a versão do OneDrive.`);
   }
   async function uploadSnapshot(interactive=false) {
-    await loadScript('https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js','XLSX');
-    const folder=await getAppFolder(interactive),files=await listAppFiles(interactive),remoteYears=new Map(files.map(f=>[yearFromFilename(f.name),f]).filter(([y])=>y));
+    const folder=await getAppFolder(interactive),files=await listAppFiles(interactive),remoteYears=annualFiles(files);
     let data=JSON.parse(JSON.stringify(window.AgendaWorkbookBridge.getData()));const years=new Set([...remoteYears.keys(),...data.items.map(x=>String(x.date||'').slice(0,4)),...data.archived.map(x=>String(x.date||'').slice(0,4))].filter(y=>/^\d{4}$/.test(y)));
     for(const year of [...years].sort()){
       if(!loadedYears.has(year))continue;
       const filename=annualFilename(year),existing=remoteYears.get(year);let items=partitionByYear(data.items,new Set([year])).get(year)||[],archive=partitionByYear(data.archived,new Set([year])).get(year)||[],signature=annualSignature(items,archive);
       const remoteChanged=!!existing&&(!existing.eTag||!yearEtags[year]||existing.eTag!==yearEtags[year]);
-      if(existing&&!remoteChanged&&yearVersions[year]===signature)continue;
+      if(isJson(existing)&&!remoteChanged&&yearVersions[year]===signature)continue;
       if(existing&&remoteChanged){
-        const remote=await readWorkbook(existing,interactive),mergedItems=mergeRecords(items,remote.items),mergedArchive=mergeRecords(archive,remote.archived),conflicts=[...mergedItems.conflicts,...mergedArchive.conflicts],keepLocal=conflicts.length?(annualMigrationMode?true:useLocalForConflicts(year,conflicts)):false;
-        data=window.AgendaWorkbookBridge.getData();const latestItems=partitionByYear(data.items,new Set([year])).get(year)||[],latestArchive=partitionByYear(data.archived,new Set([year])).get(year)||[],finalItems=mergeRecords(latestItems,remote.items,keepLocal),finalArchive=mergeRecords(latestArchive,remote.archived,keepLocal);
+        const remote=await readYearFile(existing,interactive),base=yearVersions[year]?JSON.parse(yearVersions[year]):null;
+        if(!base&&isJson(existing))throw new Error('Existe uma versão JSON no OneDrive sem uma base comum. Exporta a cópia local antes de resolver.');
+        const combine=(initial,local,cloud)=>base?mergeLocalChangesDuringLoad(initial,local,cloud,'agenda'):mergeRecords(local,cloud);
+        const first=combine(base?.[0],items,remote.items),second=combine(base?.[1],archive,remote.archived),conflicts=[...first.conflicts,...second.conflicts],keepLocal=conflicts.length?(annualMigrationMode?false:useLocalForConflicts(year,conflicts)):true;
+        data=window.AgendaWorkbookBridge.getData();const latestItems=partitionByYear(data.items,new Set([year])).get(year)||[],latestArchive=partitionByYear(data.archived,new Set([year])).get(year)||[],finalItems=combine(base?.[0],latestItems,remote.items),finalArchive=combine(base?.[1],latestArchive,remote.archived);
+        if(!keepLocal)for(const merged of [finalItems,finalArchive]){const rows=new Map(merged.records.map(r=>[r.id,r]));for(const c of merged.conflicts){if(c.remote)rows.set(c.id,c.remote);else rows.delete(c.id)}merged.records=[...rows.values()];}
         const replaceYear=(records,replacement)=>[...records.filter(record=>String(record.date||'').slice(0,4)!==year),...replacement];
         window.AgendaWorkbookBridge.setData(replaceYear(data.items,finalItems.records),replaceYear(data.archived,finalArchive.records));
         yearEtags[year]=remote.eTag||existing.eTag||'';yearVersions[year]=annualSignature(remote.items,remote.archived);
         data=window.AgendaWorkbookBridge.getData();items=partitionByYear(data.items,new Set([year])).get(year)||[];archive=partitionByYear(data.archived,new Set([year])).get(year)||[];signature=annualSignature(items,archive);
-        if(signature===yearVersions[year])continue;
+        if(isJson(existing)&&signature===yearVersions[year])continue;
       }
-      const bytes=await makeWorkbookAsync({items,archived:archive}),response=await graph('/me/drive/items/'+encodeURIComponent(folder)+':/'+encodeURIComponent(filename)+':/content',{method:'PUT',body:bytes,...(existing?.eTag?{headers:{'If-Match':yearEtags[year]||existing.eTag}}:{})},interactive),saved=await response.json();yearEtags[year]=saved.eTag||'';yearVersions[year]=signature;
+      const bytes=new TextEncoder().encode(JSON.stringify({format:'peartree-appointments',version:1,year,items,archived:archive}));
+      if(isJson(existing)&&!yearEtags[year])throw new Error('A versão do OneDrive não foi confirmada.');
+      const target=isJson(existing)?'/me/drive/items/'+encodeURIComponent(existing.id)+'/content':'/me/drive/items/'+encodeURIComponent(folder)+':/'+encodeURIComponent(filename)+':/content?@microsoft.graph.conflictBehavior=fail';
+      const response=await graph(target,{method:'PUT',body:bytes,headers:{'Content-Type':'application/json',...(isJson(existing)?{'If-Match':yearEtags[year]}:{'If-None-Match':'*'})}},interactive),saved=await response.json();
+      yearEtags[year]=saved.eTag||'';yearVersions[year]=signature;
     }
     rememberYearState();
   }
   async function uploadSnapshotWithRetry(interactive=false) {
     for (let attempt = 0; attempt < 3; attempt++) {
       try { return await uploadSnapshot(interactive); }
-      catch (error) { if (error.status !== 412 || attempt === 2) throw error; }
+      catch (error) { if (![409,412].includes(error.status) || attempt === 2) throw error; }
     }
   }
   async function uploadWorkbook(interactive=false) {
@@ -245,7 +268,7 @@
     for(const id of new Set([...before.keys(),...latest.keys()])){
       const old=before.get(id),local=latest.get(id),cloud=remote.get(id);
       if((old&&local&&recordSignature(old)===recordSignature(local))||(!old&&!local))continue;
-      if(old&&cloud&&recordSignature(old)!==recordSignature(cloud)&&(!local||recordSignature(local)!==recordSignature(cloud)))conflicts.push({id,local,remote:cloud,label});
+      if(recordSignature(old||{})!==recordSignature(cloud||{})&&recordSignature(local||{})!==recordSignature(cloud||{}))conflicts.push({id,local,remote:cloud,label});
       if(local)merged.set(id,local);else merged.delete(id);
     }
     return {records:[...merged.values()],conflicts};
@@ -257,19 +280,19 @@
   }
   async function performSyncNow(interactive=false) {
     try {
-      await initialize();await loadScript('https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js','XLSX');
+      await initialize();
       if(!account){await accessToken(interactive);$('#od-signout').hidden=false;status('Sessão iniciada. A carregar a agenda do OneDrive…')}
       await syncPdcConfig(interactive);const currentYear=String(new Date().getFullYear());loadedYears.add(currentYear);
-      if(dirty){const currentFiles=await listAppFiles(interactive);availableYears=new Set(currentFiles.map(f=>yearFromFilename(f.name)).filter(Boolean));await uploadWorkbook(interactive);return}
+      if(dirty){const cache=window.AgendaWorkbookBridge.getData();for(const row of [...cache.items,...cache.archived]){const year=String(row.date||'').slice(0,4);if(/^\d{4}$/.test(year))loadedYears.add(year)}for(const year of Object.keys(yearVersions))loadedYears.add(year);const currentFiles=await listAppFiles(interactive);availableYears=new Set(currentFiles.map(f=>yearFromFilename(f.name)).filter(Boolean));await uploadWorkbook(interactive);return}
       const loadVersion=changeVersion,localAtStart=JSON.parse(JSON.stringify(window.AgendaWorkbookBridge.getData()));
-      status('A carregar os ficheiros anuais…');const files=await listAppFiles(interactive),monthly=files.filter(f=>monthFromFilename(f.name)),annual=files.filter(f=>yearFromFilename(f.name)),legacy=files.find(f=>f.name===LEGACY_FILE_NAME),marker=files.some(f=>f.name===MIGRATION_MARKER);
+      status('A carregar os ficheiros anuais…');const files=await listAppFiles(interactive),monthly=files.filter(f=>monthFromFilename(f.name)),annual=[...annualFiles(files).values()],legacy=files.find(f=>f.name===LEGACY_FILE_NAME),marker=files.some(f=>f.name===MIGRATION_MARKER);
       if(!monthly.length&&!annual.length&&!legacy){if(!interactive){status('Não encontrei ficheiros da agenda no OneDrive. Verifica a conta Microsoft.');return}const localData=window.AgendaWorkbookBridge.getData();if(!localData.items.length&&!localData.archived.length){status('Não encontrei ficheiros da agenda nesta conta Microsoft. Confirma que iniciaste sessão na conta usada no outro computador.');return}if(!confirm('Não encontrei ficheiros da agenda no OneDrive. Queres criar ficheiros anuais com as consultas deste navegador?'))return;annualMigrationMode=true;dirty=true;changeVersion++;await uploadWorkbook(true);await writeMigrationMarker(true);annualMigrationMode=false;return}
       const mergedItems=new Map(),mergedArchive=new Map(),merge=(target,records)=>{for(const x of records){const key=x.id||JSON.stringify([x.date,x.time,x.client,x.code]);target.set(key,x)}};let sources=[];availableYears=new Set(annual.map(f=>yearFromFilename(f.name)).filter(Boolean));
       if(!marker){if(legacy)sources.push(legacy);sources.push(...annual.sort((a,b)=>yearFromFilename(a.name).localeCompare(yearFromFilename(b.name))));sources.push(...monthly.sort((a,b)=>monthFromFilename(a.name).localeCompare(monthFromFilename(b.name))))}
-      else sources=annual.filter(f=>yearFromFilename(f.name)===currentYear).sort((a,b)=>yearFromFilename(a.name).localeCompare(yearFromFilename(b.name)));loadedYears.add(currentYear);
-      for(const file of sources){const remote=await readWorkbook(file,interactive);merge(mergedItems,remote.items);merge(mergedArchive,remote.archived);const year=yearFromFilename(file.name)||monthFromFilename(file.name).slice(0,4);if(year){loadedYears.add(year);if(yearFromFilename(file.name)){yearEtags[year]=remote.eTag;yearVersions[year]=annualSignature(remote.items,remote.archived)}}}
+      else sources=annual.filter(f=>loadedYears.has(yearFromFilename(f.name))).sort((a,b)=>yearFromFilename(a.name).localeCompare(yearFromFilename(b.name)));loadedYears.add(currentYear);
+      for(const file of sources){const remote=await readYearFile(file,interactive);merge(mergedItems,remote.items);merge(mergedArchive,remote.archived);const year=yearFromFilename(file.name)||monthFromFilename(file.name).slice(0,4);if(year){loadedYears.add(year);if(yearFromFilename(file.name)){yearEtags[year]=remote.eTag;yearVersions[year]=annualSignature(remote.items,remote.archived)}}}
       const remoteItems=[...mergedItems.values()],remoteArchive=[...mergedArchive.values()],latestLocal=window.AgendaWorkbookBridge.getData(),changedDuringLoad=dirty||changeVersion!==loadVersion;let pdcNeedsWrite=false;
-      if(marker){const local=window.AgendaWorkbookBridge.getData();remoteItems.push(...local.items.filter(x=>String(x.date||'').slice(0,4)!==currentYear&&loadedYears.has(String(x.date||'').slice(0,4))));remoteArchive.push(...local.archived.filter(x=>String(x.date||'').slice(0,4)!==currentYear&&loadedYears.has(String(x.date||'').slice(0,4))));if(!sources.some(f=>yearFromFilename(f.name)===currentYear)){remoteItems.push(...local.items.filter(x=>String(x.date||'').slice(0,4)===currentYear));remoteArchive.push(...local.archived.filter(x=>String(x.date||'').slice(0,4)===currentYear))}}
+      if(marker){const local=window.AgendaWorkbookBridge.getData();remoteItems.push(...local.items.filter(x=>String(x.date||'').slice(0,4)!==currentYear&&loadedYears.has(String(x.date||'').slice(0,4))&&!sources.some(f=>yearFromFilename(f.name)===String(x.date||'').slice(0,4))));remoteArchive.push(...local.archived.filter(x=>String(x.date||'').slice(0,4)!==currentYear&&loadedYears.has(String(x.date||'').slice(0,4))&&!sources.some(f=>yearFromFilename(f.name)===String(x.date||'').slice(0,4))));if(!sources.some(f=>yearFromFilename(f.name)===currentYear)){remoteItems.push(...local.items.filter(x=>String(x.date||'').slice(0,4)===currentYear));remoteArchive.push(...local.archived.filter(x=>String(x.date||'').slice(0,4)===currentYear))}}
       if(changedDuringLoad){
         const itemMerge=mergeLocalChangesDuringLoad(localAtStart.items,latestLocal.items,remoteItems,'consultas'),archiveMerge=mergeLocalChangesDuringLoad(localAtStart.archived,latestLocal.archived,remoteArchive,'arquivo'),conflicts=[...itemMerge.conflicts,...archiveMerge.conflicts],keepLocal=chooseLocalLoadConflicts(conflicts);
         const selectConflictVersions=(result)=>{if(keepLocal)return result.records;const rows=new Map(result.records.map(x=>[x.id,x]));for(const conflict of result.conflicts){if(conflict.remote)rows.set(conflict.id,conflict.remote);else rows.delete(conflict.id)}return [...rows.values()]};
@@ -279,9 +302,9 @@
       if(changedDuringLoad&&dirty){pendingUpload=false;await uploadWorkbook(interactive)}else if(pdcNeedsWrite&&dirty){pendingUpload=false;await uploadWorkbook(interactive)}
       if(!marker){annualMigrationMode=true;loadedYears=new Set([...loadedYears,...remoteItems.map(x=>String(x.date||'').slice(0,4)),...remoteArchive.map(x=>String(x.date||'').slice(0,4))]);status('A converter para ficheiros anuais. Os ficheiros mensais e antigos ficam preservados…');dirty=true;changeVersion++;await uploadWorkbook(interactive);await writeMigrationMarker(interactive);annualMigrationMode=false;status('Conversão anual concluída. Os ficheiros mensais e antigos foram mantidos como cópia.')}
       else status('Sincronizado com OneDrive · '+(account.username||account.name)+' · ano '+currentYear+' (outros anos ao consultar)');$('#od-signout').hidden=false;
-    }catch(error){console.error(error);status('Erro: '+error.message)}
+    }catch(error){annualMigrationMode=false;reportError(error)}
   }
-  async function ensureYearLoaded(year,interactive=false){year=String(year||'').slice(0,4);if(!/^\d{4}$/.test(year)||loadedYears.has(year))return true;if(!account)return false;const loadVersion=changeVersion,localAtStart=JSON.parse(JSON.stringify(window.AgendaWorkbookBridge.getData())),files=await listAppFiles(interactive);availableYears=new Set(files.map(f=>yearFromFilename(f.name)).filter(Boolean));const file=files.find(f=>yearFromFilename(f.name)===year);if(file){const remote=await readWorkbook(file,interactive),latest=window.AgendaWorkbookBridge.getData(),beforeItems=localAtStart.items.filter(x=>String(x.date||'').slice(0,4)===year),latestItems=latest.items.filter(x=>String(x.date||'').slice(0,4)===year),beforeArchive=localAtStart.archived.filter(x=>String(x.date||'').slice(0,4)===year),latestArchive=latest.archived.filter(x=>String(x.date||'').slice(0,4)===year),localChanged=annualSignature(beforeItems,beforeArchive)!==annualSignature(latestItems,latestArchive),itemMerge=mergeLocalChangesDuringLoad(beforeItems,latestItems,remote.items,'consultas'),archiveMerge=mergeLocalChangesDuringLoad(beforeArchive,latestArchive,remote.archived,'arquivo');yearEtags[year]=remote.eTag||file.eTag||'';yearVersions[year]=annualSignature(remote.items,remote.archived);loadedYears.add(year);const pdcChanged=window.AgendaWorkbookBridge.setYearData(year,itemMerge.records,archiveMerge.records);if(localChanged||pdcChanged||changeVersion!==loadVersion)scheduleUpload()}else{loadedYears.add(year);const local=window.AgendaWorkbookBridge.getData();if(local.items.some(x=>String(x.date||'').slice(0,4)===year)||local.archived.some(x=>String(x.date||'').slice(0,4)===year))scheduleUpload()}rememberYearState();return true}
+  async function ensureYearLoaded(year,interactive=false){year=String(year||'').slice(0,4);if(!/^\d{4}$/.test(year)||loadedYears.has(year))return true;if(!account)return false;const loadVersion=changeVersion,localAtStart=JSON.parse(JSON.stringify(window.AgendaWorkbookBridge.getData())),files=await listAppFiles(interactive);availableYears=new Set(files.map(f=>yearFromFilename(f.name)).filter(Boolean));const file=annualFiles(files).get(year);if(file){const remote=await readYearFile(file,interactive),latest=window.AgendaWorkbookBridge.getData(),beforeItems=localAtStart.items.filter(x=>String(x.date||'').slice(0,4)===year),latestItems=latest.items.filter(x=>String(x.date||'').slice(0,4)===year),beforeArchive=localAtStart.archived.filter(x=>String(x.date||'').slice(0,4)===year),latestArchive=latest.archived.filter(x=>String(x.date||'').slice(0,4)===year),localChanged=annualSignature(beforeItems,beforeArchive)!==annualSignature(latestItems,latestArchive),itemMerge=mergeLocalChangesDuringLoad(beforeItems,latestItems,remote.items,'consultas'),archiveMerge=mergeLocalChangesDuringLoad(beforeArchive,latestArchive,remote.archived,'arquivo');yearEtags[year]=remote.eTag||file.eTag||'';yearVersions[year]=annualSignature(remote.items,remote.archived);loadedYears.add(year);const pdcChanged=window.AgendaWorkbookBridge.setYearData(year,itemMerge.records,archiveMerge.records);if(localChanged||pdcChanged||changeVersion!==loadVersion)scheduleUpload()}else{loadedYears.add(year);const local=window.AgendaWorkbookBridge.getData();if(local.items.some(x=>String(x.date||'').slice(0,4)===year)||local.archived.some(x=>String(x.date||'').slice(0,4)===year))scheduleUpload()}rememberYearState();return true}
   async function ensureAllYearsLoaded(interactive=false){const files=await listAppFiles(interactive);availableYears=new Set(files.map(f=>yearFromFilename(f.name)).filter(Boolean));for(const year of [...availableYears].sort())await ensureYearLoaded(year,interactive);return true}
   window.AgendaOneDriveYears={ensureYearLoaded,ensureAllYearsLoaded,isYearLoaded:year=>loadedYears.has(String(year||'').slice(0,4)),getAvailableYears:()=>[...availableYears]};
   let syncNowPromise=null,syncNowActive=false;
@@ -291,16 +314,16 @@
     syncNowActive=true;syncNowPromise=(async()=>{if(syncPromise){try{await syncPromise}catch(error){console.warn('A gravação anterior falhou; será tentada novamente antes de concluir a sincronização.',error)}}return performSyncNow(interactive)})();
     try{return await syncNowPromise}finally{syncNowActive=false;syncNowPromise=null;if(pendingUpload&&dirty){pendingUpload=false;uploadWorkbook().catch(error=>{console.error(error);status('Não sincronizado: '+error.message)})}}
   }
-  window.AgendaOneDriveSync={syncNow:(interactive=true)=>syncNow(interactive),isSyncing:()=>syncNowActive||syncing};
+  window.AgendaOneDriveSync={syncNow:(interactive=false)=>syncNow(interactive),isSyncing:()=>syncNowActive||syncing};
   function scheduleUpload() {
-    changeVersion++;if(!account){return}dirty=true;localStorage.setItem('consultas-onedrive-dirty-v2','1');if(syncing||syncNowActive)pendingUpload=true;status('Alteração pendente…');clearTimeout(timer);timer=setTimeout(()=>{if(syncNowActive){pendingUpload=true;return}uploadWorkbook().catch(error=>{console.error(error);status('Não sincronizado: '+error.message)})},500);
+    changeVersion++;dirty=true;localStorage.setItem('consultas-onedrive-dirty-v2','1');if(!account){reconnectPrompt();return}if(syncing||syncNowActive)pendingUpload=true;status('Alteração pendente…');clearTimeout(timer);timer=setTimeout(()=>{if(syncNowActive){pendingUpload=true;return}uploadWorkbook().catch(error=>{console.error(error);status('Não sincronizado: '+error.message)})},500);
   }
   button.addEventListener('click', () => dialog.showModal());
   $('#od-close').onclick = () => dialog.close();
-  $('#od-login').onclick = async () => { try { await initialize(); await accessToken(true); status('Sessão iniciada. Agora clica em “Sincronizar agora”.'); $('#od-signout').hidden = false; } catch (error) { status('Erro: ' + error.message); } };
-  $('#od-sync').onclick = () => syncNow(true);
+  $('#od-login').onclick=async()=>{try{await initialize();await accessToken(true);reconnectNotified=false;setConnectionIndicator(true);$('#od-signout').hidden=false;dialog.close();await syncNow(false)}catch(error){reportError(error)}};
+
   $('#od-export').onclick = () => {
-    const data = window.AgendaWorkbookBridge.getData(), payload = { format: 'consultas-agenda-backup', version: 1, exportedAt: new Date().toISOString(), ...data };
+    const data = window.AgendaWorkbookBridge.getData(), payload = { format: 'consultas-agenda-backup', version: 1, exportedAt: new Date().toISOString(), ...data, pdcState: window.AgendaWorkbookBridge.getPdcState?.()||{} };
     const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }));
     link.download = 'consultas-backup-' + new Date().toISOString().slice(0, 10) + '.json'; link.click(); URL.revokeObjectURL(link.href);
     status('Cópia de segurança JSON descarregada.');
@@ -310,19 +333,32 @@
     const file = event.target.files?.[0]; if (!file) return;
     try {
       const backup = JSON.parse(await file.text());
-      if (backup.format !== 'consultas-agenda-backup' || !Array.isArray(backup.items) || !Array.isArray(backup.archived)) throw new Error('Este ficheiro não é uma cópia JSON válida da agenda.');
-      if (!confirm(`Importar ${backup.items.length} consultas e ${backup.archived.length} arquivadas? Isto substitui os dados deste navegador.`)) return;
-      window.AgendaWorkbookBridge.setData(backup.items, backup.archived); dirty = !!account;
-      if (account) scheduleUpload();
-      status('Cópia importada neste navegador. Inicia sessão e sincroniza para criar o Excel no OneDrive.');
+      const valid=rows=>Array.isArray(rows)&&rows.every(r=>typeof r?.id==='string'&&r.id&&typeof r.date==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(r.date));
+      if(backup.format!=='consultas-agenda-backup'||backup.version!==1||!valid(backup.items)||!valid(backup.archived))throw new Error('Cópia JSON inválida.');
+      const ids=[...backup.items,...backup.archived].map(r=>r.id);
+      if(new Set(ids).size!==ids.length)throw new Error('A cópia contém IDs repetidos.');
+      if(!account){reconnectPrompt();return}
+      if(syncNowPromise)await syncNowPromise;if(syncPromise)await syncPromise;
+      if([...annualFiles(await listAppFiles(false)).values()].some(isJson))throw new Error('Já existem ficheiros JSON ativos no OneDrive. A importação não os substitui.');
+      if(!confirm('Usar esta cópia como ponto de partida? '+backup.items.length+' consultas e '+backup.archived.length+' arquivadas. Os ficheiros Excel originais ficam intactos.'))return;
+      window.AgendaWorkbookBridge.setData(backup.items,backup.archived);
+      if(backup.pdcState&&typeof backup.pdcState==='object'&&!Array.isArray(backup.pdcState))window.AgendaWorkbookBridge.setPdcState?.(mergePdcStates(window.AgendaWorkbookBridge.getPdcState?.(),backup.pdcState));
+      loadedYears=new Set([...backup.items,...backup.archived].map(r=>r.date.slice(0,4)));
+      for(const year of loadedYears){delete yearEtags[year];delete yearVersions[year];}
+      changeVersion++;dirty=true;localStorage.setItem('consultas-onedrive-dirty-v2','1');
+      await syncNow(false);
     } catch (error) { status('Não foi possível importar: ' + error.message); }
     finally { event.target.value = ''; }
   };
-  $('#od-signout').onclick = async () => { if (msalApp) await msalApp.logoutPopup({ account }); account = null; setConnectionIndicator(false); dirty = false; status('Sessão terminada. A cópia local permanece neste dispositivo.'); $('#od-signout').hidden = true; };
+  $('#od-signout').onclick = async () => { if (msalApp) await msalApp.logoutPopup({ account }); account = null; appFolderId=''; reconnectNotified=false; setConnectionIndicator(false); status('Sessão terminada. A cópia local permanece neste dispositivo.'); $('#od-signout').hidden = true; };
   window.addEventListener('agenda-data-changed', scheduleUpload);
   window.addEventListener('pdc-config-changed', schedulePdcConfigSync);
-  window.addEventListener('focus', () => { if (account && !dirty) syncNow(); });
+  const refresh=()=>{if(!document.hidden){if(account)syncNow(false);else reconnectPrompt()}};
+  window.addEventListener('focus',refresh);
+  window.addEventListener('online',refresh);
+  window.addEventListener('offline',()=>status('Sem ligação. A mostrar a cópia local; alterações ficam pendentes.'));
+  document.addEventListener('visibilitychange',refresh);
   window.addEventListener('beforeunload', event => { if (dirty || syncing) { event.preventDefault(); event.returnValue = ''; } });
-  setInterval(() => { if (account && !dirty && !document.hidden) syncNow(); }, 45000);
-  if (config().clientId) { status('A verificar a sincronização com OneDrive…'); initialize().then(found => found ? syncNow(false) : status('Sessão Microsoft não iniciada neste navegador. Clica em OneDrive para iniciar sessão.')).catch(error => status('Erro OneDrive: ' + error.message)); } else status('Guardado neste dispositivo');
+  setInterval(()=>{if(account&&!document.hidden)syncNow(false)},20000);
+  status('A verificar a agenda no OneDrive…');initialize().then(found=>found?syncNow(false):reconnectPrompt()).catch(reportError);
 })();
