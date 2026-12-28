@@ -196,7 +196,10 @@ tfoot td{background:#e3ebf5!important;color:#26364b!important;border-top:2px sol
     .outside-window-toggle{display:flex;align-items:center;gap:7px;margin-top:6px;color:#42546b;font-size:11px;line-height:1.35}
     .outside-window-toggle input{width:16px;height:16px;margin:0;accent-color:#5367e8}
     @media(max-width:480px){.pdc-schedule-form{grid-template-columns:1fr;padding:14px}.pdc-schedule-form .form-actions{grid-column:1}}
-  </style>
+      /* Narrow agenda cards use dark surfaces, so keep interactive text and icons bright. */
+    .card .client-link,.mobile-list .client-link{color:#f0f5ff!important}
+    .card .icon-btn{color:#c3d0e0!important}
+    .card .icon-btn:hover,.card .icon-btn:focus-visible{background:#dce7f4!important;color:#1b3554!important}</style>
 </head>
 <body>
   <main class="shell">
