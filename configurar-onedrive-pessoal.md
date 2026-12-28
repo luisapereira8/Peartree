@@ -8,11 +8,13 @@ Como o OneDrive é pessoal, a aplicação transfere e substitui o conteúdo do `
 
 O início de sessão Microsoft exige que a aplicação seja aberta num endereço web seguro. O ficheiro aberto diretamente como `file:///...` não é suficiente.
 
-1. Cria uma conta num alojamento estático, por exemplo Netlify.
-2. Para publicar a versão segura, usa a pasta `consultas-web` e publica apenas o `index.html` que está lá. O código de sincronização já está incluído nesse ficheiro.
-3. Guarda o endereço HTTPS atribuído, por exemplo `https://nome-do-site.netlify.app`.
+1. No GitHub, vai a **Settings → Pages** e escolhe **Deploy from a branch**. Seleciona o ramo aprovado e a pasta **/(root)**.
+2. A raiz inclui `index.html`, `onedrive-sync.js` e `xlsx-worker.js`. Mantém os três ficheiros juntos.
+3. Abre o endereço HTTPS indicado pelo GitHub Pages, normalmente `https://luisapereira8.github.io/Peartree/`. Usa sempre esse endereço, incluindo a barra final.
 
 O alojamento só serve os ficheiros da interface. A agenda e o Excel permanecem no teu navegador e no teu OneDrive.
+
+Se já sincronizas no endereço antigo, confirma primeiro que os dados estão no OneDrive. Mantém o mesmo Client ID e a mesma conta Microsoft; adiciona o novo endereço em **Authentication → Single-page application** sem remover o anterior antes de testar. Os dados guardados só no navegador não passam automaticamente para outro domínio. Não coloques dados de clientes nem credenciais neste repositório.
 
 ## 2. Registar uma aplicação Microsoft
 
